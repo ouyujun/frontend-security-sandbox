@@ -4,8 +4,8 @@
 
 ## 依作業系統開始
 
-- [Windows 使用者](#windows-使用者) · PowerShell + Docker Compose
-- [macOS 使用者](#macos-使用者) · 本機 Redis 或 Docker Compose
+- [Windows 使用者](#windows-使用者) · PowerShell + Docker Compose · [安裝 Skill](#windows-手動安裝-skill) · [Playwright](#windows-playwright)
+- [macOS 使用者](#macos-使用者) · 本機 Redis 或 Docker Compose · [安裝 Skill](#macos-手動安裝-skill) · [Playwright](#macos-playwright)
 
 | 你想做什麼 | 從哪裡開始 |
 | --- | --- |
@@ -27,12 +27,27 @@ npx skills add https://github.com/ouyujun/frontend-security-sandbox --skill sani
 
 如果 Cline 的 Skills 清單沒有出現這一項，可以在目前專案使用 Cline 的工作區目錄手動安裝。以下假設沙盒 clone 在旁邊的資料夾。若你正在沙盒 repo 內，來源改成 `skills/sanitization-csp`。
 
+### Windows 手動安裝 Skill
+
+在要驗證的專案根目錄開啟 PowerShell：
+
+```powershell
+New-Item -ItemType Directory -Force .cline/skills
+Copy-Item -Recurse -Force ../frontend-security-sandbox/skills/sanitization-csp .cline/skills/
+```
+
+### macOS 手動安裝 Skill
+
+在要驗證的專案根目錄開啟終端機。Linux 或 WSL 也可使用這組指令。
+
 ```sh
 mkdir -p .cline/skills
 cp -R ../frontend-security-sandbox/skills/sanitization-csp .cline/skills/
 ```
 
 第一次想對照範例，可以直接用這個沙盒 repo，先依下文啟動服務與準備 Playwright。在其他 repo 使用時，提供該專案的本機頁面、預期 CSP 和既有防禦測試指令。若某個項目缺少實測條件，結果會列為「未驗證」。[Skill 定義](skills/sanitization-csp/SKILL.md)
+
+安裝後，Windows PowerShell 請用 [Windows Playwright](#windows-playwright)。macOS、Linux 或 WSL 請用 [macOS Playwright](#macos-playwright) 的命令。若從 WSL 使用，請在 WSL 內建立虛擬環境，並先確認同一終端機可連到本機沙盒。
 
 ## 啟動沙盒
 
@@ -116,6 +131,8 @@ Docker 將網頁繫結到主機的 `127.0.0.1:8080`，Redis 透過容器網路�
 沙盒啟動後，在專案根目錄執行。這個腳本會開啟 Chromium，操作兩種留言模式、比對畫面文字、查 DOM 及首頁 CSP。
 
 ### macOS Playwright
+
+以下命令同樣適用於 Linux 或 WSL 的終端機。
 
 ```sh
 python3 -m venv .venv
