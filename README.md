@@ -2,6 +2,11 @@
 
 用 **Agent Skill** 檢查自有專案的文字輸出與 CSP，也可以啟動本機沙盒，讓團隊在瀏覽器操作。沙盒另示範 HttpOnly Cookie、CSRF 與 Redis 限流。
 
+## 依作業系統開始
+
+- [Windows 使用者](#windows-使用者) · PowerShell + Docker Compose
+- [macOS 使用者](#macos-使用者) · 本機 Redis 或 Docker Compose
+
 | 你想做什麼 | 從哪裡開始 |
 | --- | --- |
 | 在 Cline 使用 Skill | [安裝 Skill](#安裝-skill) |
@@ -38,7 +43,27 @@ git clone https://github.com/ouyujun/frontend-security-sandbox.git
 cd frontend-security-sandbox
 ```
 
-### macOS 與本機 Redis
+### Windows 使用者
+
+先開啟 Docker Desktop，等 Docker 引擎就緒。接著用 PowerShell 進入專案根目錄執行：
+
+```powershell
+docker compose version
+docker compose up -d --build
+docker compose ps
+```
+
+確認 `web-target` 顯示運行中後，開啟 [沙盒網頁](http://127.0.0.1:8080/)。用完在同一個目錄執行：
+
+```powershell
+docker compose down
+```
+
+要執行瀏覽器自動檢查，請跳到 [Windows Playwright](#windows-playwright)。
+
+### macOS 使用者
+
+#### 本機 Redis
 
 需要 Node.js 22 以上。若已用 Homebrew 安裝 Redis，在第一個終端機啟動它；Redis 已在 `127.0.0.1:6379` 執行時可直接進到下一步。
 
@@ -54,7 +79,7 @@ redis-server --bind 127.0.0.1 --port 6379
 
 看到 `Listening at http://127.0.0.1:8080` 後開啟網頁。結束時在各自的終端機按 Ctrl+C。
 
-### Docker Compose
+#### Docker Compose
 
 Docker 引擎啟動後，先確認 `docker compose version` 能印出版本，再從 repo 根目錄執行：
 
@@ -63,6 +88,8 @@ Docker 引擎啟動後，先確認 `docker compose version` 能印出版本，�
 ```
 
 Docker 將網頁繫結到主機的 `127.0.0.1:8080`，Redis 透過容器網路連線。結束時執行 `./stop.sh`，容器內的暫存測試資料會清除。
+
+要執行瀏覽器自動檢查，請跳到 [macOS Playwright](#macos-playwright)。
 
 ### 第一次操作
 
@@ -88,11 +115,24 @@ Docker 將網頁繫結到主機的 `127.0.0.1:8080`，Redis 透過容器網路�
 
 沙盒啟動後，在專案根目錄執行。這個腳本會開啟 Chromium，操作兩種留言模式、比對畫面文字、查 DOM 及首頁 CSP。
 
+### macOS Playwright
+
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m playwright install chromium
 .venv/bin/python skills/sanitization-csp/check.py
+```
+
+### Windows Playwright
+
+在 PowerShell 使用已安裝的 Python：
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe skills/sanitization-csp/check.py
 ```
 
 預期輸出 `PASS · sanitization_csp`。若收到 `429`，可在網頁重置速率計數器後重跑。已有可用 Chromium 時，可設定 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向其執行檔。
