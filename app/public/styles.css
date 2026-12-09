@@ -40,3 +40,13 @@ details { margin: .5rem 0; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 td, th { padding: .4rem .6rem; border-bottom: 1px solid #36504b; vertical-align: top; }
 td, pre, #analysis { overflow-wrap: anywhere; white-space: pre-wrap; }
+.run-progress { margin-top: 1rem; }
+.run-progress label { margin-bottom: .2rem; }
+.run-progress progress { display: block; width: 100%; accent-color: #9ce0bd; }
+.badge.running { color: #b2d7fa; }
+.badge.unverified { color: #e1c2f2; }
+.check-id, .check-scope, .check-timing { color: #b8d0c9; }
+.check-scope, .check-timing { margin: .35rem 0; }
+.check-evidence { padding-inline-start: 1.3rem; }
+.check-evidence li + li { margin-top: .6rem; }
+.check-evidence span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

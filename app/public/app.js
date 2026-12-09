@@ -3,18 +3,26 @@
 const byId = (id) => document.getElementById(id);
 const definitions = {
   sanitization_csp: {
+    title: '留言文字與 CSP',
+    scope: '編碼函式與首頁 HTTP 標頭。可用 Playwright 另驗瀏覽器的留言 DOM。',
     goal: '確認留言以文字顯示，並檢查首頁 CSP。',
     items: ['無害 HTML 標記轉為實體編碼', '腳本來源僅限同源', '禁止物件及頁面嵌入'],
   },
   httponly_cookie: {
+    title: '工作階段 Cookie',
+    scope: '登入回應的 Set-Cookie 屬性。',
     goal: '確認工作階段與介面提示 Cookie 的讀取權限。',
     items: ['sim_session 設有 HttpOnly', 'sim_ui_hint 可供介面讀取'],
   },
   csrf_protection: {
+    title: '保護個人資料更新',
+    scope: '本機個人資料 API 回應與獨立測試工作階段的 Redis 資料。',
     goal: '確認個人資料更新同時需要工作階段與正確 Token。',
-    items: ['缺少工作階段回傳 401', '缺少或錯誤 Token 回傳 403', '正確 Token 回傳 200'],
+    items: ['缺少工作階段回傳 401', '缺少或錯誤 Token 回傳 403', '正確 Token 回傳 200', '驗證每次回應後的 Redis 資料'],
   },
   rate_limit: {
+    title: '留言額度與等待時間',
+    scope: '隔離的 Redis 計數規則與 TTL。',
     goal: '確認 Redis 固定視窗限制每 60 秒最多 30 筆留言。',
     items: ['前 30 次通過', '第 31 次受限', '計數器具有效期限'],
   },
@@ -24,6 +32,15 @@ const results = new Map();
 let csrfToken;
 let running = false;
 let refreshing = false;
+const timeFormat = new Intl.DateTimeFormat('zh-TW', { timeStyle: 'medium' });
+const statusLabels = { PASS: 'PASS', WARN: 'WARN', UNVERIFIED: '未驗證' };
+
+function formatTiming(startedAt, finishedAt, durationMs) {
+  const start = '開始 ' + timeFormat.format(new Date(startedAt));
+  if (!finishedAt) return start;
+  const finish = '完成 ' + timeFormat.format(new Date(finishedAt));
+  return `${start} · ${finish} · ${durationMs} ms`;
+}
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -31,9 +48,10 @@ function element(tag, text) {
   return node;
 }
 
-async function request(route, body, headers = {}) {
+async function request(route, body, headers = {}, signal) {
   const response = await fetch(route, body === undefined ? {} : {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
@@ -44,7 +62,7 @@ async function request(route, body, headers = {}) {
 
 for (const [name, definition] of Object.entries(definitions)) {
   const card = element('article');
-  const title = element('h3', name);
+  const title = element('h3', definition.title);
   const badge = element('span', '待執行');
   badge.className = 'badge';
   badge.setAttribute('role', 'status');
@@ -57,14 +75,70 @@ for (const [name, definition] of Object.entries(definitions)) {
   details.append(element('summary', '測試說明'), element('h4', '測試目標'),
     element('p', definition.goal), element('h4', '測試項目'), list);
 
-  const button = element('button', '執行此 Skill');
-  button.setAttribute('aria-label', `執行 ${name}`);
+  const button = element('button', '執行此檢查');
+  button.setAttribute('aria-label', `執行${definition.title}`);
   button.addEventListener('click', () => runSkills([name]));
-  const checks = element('ul');
+  const id = element('code', name);
+  id.className = 'check-id';
+  const scope = element('p', definition.scope);
+  scope.className = 'check-scope';
+  const timing = element('p');
+  timing.className = 'check-timing';
+  timing.hidden = true;
+  const checks = element('div');
   checks.hidden = true;
-  card.append(title, details, button, checks);
+  card.append(title, id, scope, details, button, timing, checks);
   byId('skill-list').append(card);
-  cards.set(name, { badge, details, button, checks });
+  cards.set(name, { badge, details, button, timing, checks });
+}
+
+function diagnosticResults() {
+  return [...results.values()].filter(({ status }) => status === 'PASS' || status === 'WARN');
+}
+
+function renderResult(card, result) {
+  const { status, startedAt, finishedAt, durationMs, evidence, reason } = result;
+  card.badge.textContent = statusLabels[status];
+  card.badge.className = `badge ${status.toLowerCase()}`;
+  card.timing.textContent = formatTiming(startedAt, finishedAt, durationMs);
+  if (status === 'UNVERIFIED') {
+    card.checks.replaceChildren(element('p', reason));
+  } else {
+    const list = element('ul');
+    list.className = 'check-evidence';
+    for (const { label, expected, actual, passed } of evidence) {
+      const item = element('li');
+      item.append(element('strong', `${passed ? '通過' : '待確認'} · ${label}`),
+        element('span', `預期 ${expected}`), element('span', `實際 ${actual}`));
+      list.append(item);
+    }
+    card.checks.replaceChildren(list);
+  }
+  card.checks.hidden = false;
+}
+
+async function runOne(name) {
+  const startedAt = new Date().toISOString();
+  const timer = performance.now();
+  const card = cards.get(name);
+  card.badge.textContent = '執行中';
+  card.badge.className = 'badge running';
+  card.timing.textContent = formatTiming(startedAt);
+  card.timing.hidden = false;
+  try {
+    const data = await request('/api/test/run-skills', { skills: [name] }, {}, AbortSignal.timeout(15000));
+    const result = data.results?.[0];
+    if (result?.name !== name || !Object.hasOwn(statusLabels, result.status) ||
+        !Number.isFinite(Date.parse(result.startedAt)) || !Number.isFinite(Date.parse(result.finishedAt)) ||
+        !Number.isFinite(result.durationMs) || !Array.isArray(result.evidence)) {
+      throw new Error('沒有收到這項檢查的執行結果。');
+    }
+    return result;
+  } catch (error) {
+    return { name, status: 'UNVERIFIED', startedAt, finishedAt: new Date().toISOString(),
+      durationMs: Math.round(performance.now() - timer),
+      reason: error.name === 'TimeoutError' ? '本機檢查逾時。' : error.message };
+  }
 }
 
 async function runSkills(names) {
@@ -73,39 +147,38 @@ async function runSkills(names) {
   byId('run-all').disabled = true;
   byId('diagnose').disabled = true;
   byId('analysis').hidden = true;
-  byId('runner-status').textContent = '執行中…';
+
+  const progress = byId('progress-bar');
+  const status = byId('runner-status');
+  progress.max = names.length;
+  progress.value = 0;
+  byId('run-progress').hidden = false;
   for (const [name, card] of cards) {
     card.button.disabled = true;
     if (names.includes(name)) {
       results.delete(name);
-      card.badge.textContent = '執行中';
+      card.badge.textContent = '排隊中';
       card.badge.className = 'badge';
+      card.timing.hidden = true;
       card.checks.hidden = true;
     }
   }
+
+  const count = { PASS: 0, WARN: 0, UNVERIFIED: 0 };
   try {
-    const data = await request('/api/test/run-skills', { skills: names });
-    for (const result of data.results) {
-      const card = cards.get(result.name);
-      results.set(result.name, result);
-      card.badge.textContent = result.status;
-      card.badge.className = `badge ${result.status.toLowerCase()}`;
-      card.checks.replaceChildren(...Object.entries(result.checks).map(([check, passed]) =>
-        element('li', `${passed ? '通過' : '待確認'} · ${check}`)));
-      card.checks.hidden = false;
+    for (const [index, name] of names.entries()) {
+      status.textContent = `已結束 ${index} / ${names.length} · 正在執行${definitions[name].title}`;
+      const result = await runOne(name);
+      results.set(name, result);
+      renderResult(cards.get(name), result);
+      count[result.status] += 1;
+      progress.value = index + 1;
     }
-    byId('runner-status').textContent = `已完成 ${data.results.length} 項檢查。`;
-  } catch (error) {
-    byId('runner-status').textContent = error.message;
-    for (const name of names) {
-      const { badge } = cards.get(name);
-      badge.textContent = 'WARN';
-      badge.className = 'badge warn';
-    }
+    status.textContent = `已結束 ${names.length} / ${names.length} · ${count.PASS} 通過 · ${count.WARN} 待確認 · ${count.UNVERIFIED} 未驗證`;
   } finally {
     running = false;
     byId('run-all').disabled = false;
-    byId('diagnose').disabled = results.size === 0;
+    byId('diagnose').disabled = diagnosticResults().length === 0;
     for (const card of cards.values()) card.button.disabled = false;
   }
 }
@@ -124,12 +197,12 @@ byId('diagnose').addEventListener('click', async () => {
   output.hidden = false;
   output.textContent = '診斷中…';
   try {
-    const data = await request('/api/ai/analyze', { results: [...results.values()] });
+    const data = await request('/api/ai/analyze', { results: diagnosticResults() });
     output.textContent = data.analysis;
   } catch (error) {
     output.textContent = error.message;
   } finally {
-    button.disabled = running || results.size === 0;
+    button.disabled = running || diagnosticResults().length === 0;
   }
 });
 

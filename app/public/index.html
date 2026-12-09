@@ -14,12 +14,16 @@
   </header>
   <main>
     <section aria-labelledby="skills-title">
-      <h2 id="skills-title">Skill 執行器</h2>
+      <h2 id="skills-title">沙盒檢查</h2>
       <div class="actions">
-        <button id="run-all" class="primary">一鍵執行全部 Skill</button>
+        <button id="run-all" class="primary">執行全部沙盒檢查</button>
         <button id="collapse">收合全部說明</button>
         <button id="expand">展開全部說明</button>
         <button id="diagnose" disabled>AI 診斷目前結果</button>
+      </div>
+      <div id="run-progress" class="run-progress" hidden>
+        <label for="progress-bar">執行進度</label>
+        <progress id="progress-bar" value="0" max="4"></progress>
       </div>
       <p id="runner-status" role="status"></p>
       <div id="skill-list" class="grid"></div>

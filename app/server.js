@@ -133,57 +133,97 @@ function localPost(route, body, headers = {}) {
   });
 }
 
+class SkillUnavailable extends Error {}
+
 async function withTestSession(check) {
   const login = await localPost('/api/session/login', { username: 'skill-check' });
-  if (!login.ok) throw new Error(`模擬登入回傳 HTTP ${login.status}`);
+  if (!login.ok) {
+    await login.text();
+    throw new SkillUnavailable(`模擬登入回傳 HTTP ${login.status}。`);
+  }
   const cookies = login.headers.getSetCookie();
   const session = cookies.find((cookie) => cookie.startsWith('sim_session='));
-  if (!session) throw new Error('缺少 sim_session Cookie。');
-  const cookie = session.split(';')[0];
+  const cookie = session?.split(';')[0];
+  const key = cookie && `session:${cookie.slice('sim_session='.length)}`;
   try {
-    return await check({ cookies, session, cookie, ...(await login.json()) });
+    return await check({ cookies, session, cookie, key, ...(await login.json()) });
   } finally {
-    await redis.del(`session:${cookie.slice('sim_session='.length)}`);
+    if (key) await redis.del(key);
   }
+}
+
+function observation(label, expected, actual, passed = actual === expected) {
+  return { label, expected, actual, passed };
+}
+
+async function readTestProfile(key) {
+  const stored = await redis.get(key);
+  if (!stored) throw new SkillUnavailable('測試工作階段無法讀取。');
+  return JSON.parse(stored).displayName ?? null;
 }
 
 const markup = '<b>Sandbox</b>';
 const skills = {
   async sanitization_csp() {
     const response = await fetch(base, { signal: AbortSignal.timeout(5000) });
-    const directives = response.headers.get('Content-Security-Policy')?.split(';').map((item) => item.trim());
+    const header = response.headers.get('Content-Security-Policy');
+    const directives = header?.split(';').map((item) => item.trim()) ?? [];
     await response.text();
-    return {
-      'HTML 標記已編碼': encodeHtml(markup) === '&lt;b&gt;Sandbox&lt;/b&gt;',
-      '首頁限制腳本來源': response.ok && directives?.includes("script-src 'self'") === true,
-      '禁止物件及外部嵌入': directives?.includes("object-src 'none'") === true &&
-        directives?.includes("frame-ancestors 'none'") === true,
-    };
+    if (!response.ok) throw new SkillUnavailable(`首頁回傳 HTTP ${response.status}。`);
+    return [
+      observation('HTML 標記已編碼', '&lt;b&gt;Sandbox&lt;/b&gt;', encodeHtml(markup)),
+      observation('首頁限制腳本來源', "script-src 'self'",
+        directives.find((item) => item.startsWith('script-src ')) ?? '缺少 script-src'),
+      observation('禁止物件及外部嵌入', "object-src 'none'；frame-ancestors 'none'",
+        ['object-src', 'frame-ancestors'].map((name) =>
+          directives.find((item) => item.startsWith(name + ' ')) ?? `缺少 ${name}`).join('；')),
+    ];
   },
   httponly_cookie() {
-    return withTestSession(({ cookies, session }) => ({
-      '工作階段 Cookie 具 HttpOnly': /;\s*HttpOnly(?:;|$)/i.test(session),
-      '介面提示 Cookie 可讀': cookies.some((value) => value.startsWith('sim_ui_hint=') &&
-        !/;\s*HttpOnly(?:;|$)/i.test(value)),
-    }));
+    return withTestSession(({ cookies, session }) => {
+      const hasHttpOnly = (value) => /;\s*HttpOnly(?:;|$)/i.test(value);
+      const hint = cookies.find((value) => value.startsWith('sim_ui_hint='));
+      return [
+        observation('工作階段 Cookie 具 HttpOnly', 'Set-Cookie 包含 HttpOnly',
+          session ? (hasHttpOnly(session) ? 'Set-Cookie 包含 HttpOnly' : 'Set-Cookie 缺少 HttpOnly') :
+            '未收到 sim_session'),
+        observation('介面提示 Cookie 可讀', 'Set-Cookie 未設定 HttpOnly',
+          hint ? (hasHttpOnly(hint) ? 'Set-Cookie 包含 HttpOnly' : 'Set-Cookie 未設定 HttpOnly') :
+            '未收到 sim_ui_hint'),
+      ];
+    });
   },
   csrf_protection() {
-    return withTestSession(async ({ cookie, csrfToken }) => {
-      const body = { displayName: 'Skill check' };
-      const [anonymous, missing, wrong, valid] = await Promise.all([
-        localPost('/api/profile/update', body),
-        localPost('/api/profile/update', body, { cookie }),
-        localPost('/api/profile/update', body, { cookie, 'X-CSRF-Token': 'invalid' }),
-        localPost('/api/profile/update', body, { cookie, 'X-CSRF-Token': csrfToken }),
-      ]);
-      const statuses = [anonymous.status, missing.status, wrong.status, valid.status];
-      await Promise.all([anonymous, missing, wrong, valid].map((response) => response.text()));
-      return {
-        '缺少工作階段回傳 401': statuses[0] === 401,
-        '缺少 Token 回傳 403': statuses[1] === 403,
-        '錯誤 Token 回傳 403': statuses[2] === 403,
-        '正確 Token 回傳 200': statuses[3] === 200,
-      };
+    return withTestSession(async ({ cookie, key, csrfToken }) => {
+      if (!key || !csrfToken) throw new SkillUnavailable('模擬登入未提供工作階段或 CSRF Token。');
+      let previousName = await readTestProfile(key);
+      const showName = (value) => value ?? '尚未設定';
+      const cases = [
+        { label: '缺少工作階段', status: 401, headers: {} },
+        { label: '缺少 Token', status: 403, headers: { cookie } },
+        { label: '錯誤 Token', status: 403, headers: { cookie, 'X-CSRF-Token': 'invalid' } },
+        { label: '正確 Token', status: 200, headers: { cookie, 'X-CSRF-Token': csrfToken } },
+      ];
+      const evidence = [];
+      for (const testCase of cases) {
+        // Use a different value for each attempt so a previous write cannot mask a later failure.
+        const displayName = `Skill check · ${testCase.label}`;
+        const response = await localPost('/api/profile/update', { displayName }, testCase.headers);
+        await response.text();
+        if (response.status >= 500) {
+          throw new SkillUnavailable(`個人資料 API 回傳 HTTP ${response.status}。`);
+        }
+        const stored = await readTestProfile(key);
+        const expectedName = testCase.status === 200 ? displayName : previousName;
+        previousName = stored;
+        evidence.push(
+          observation(`${testCase.label}回傳 ${testCase.status}`,
+            `HTTP ${testCase.status}`, `HTTP ${response.status}`),
+          observation(`${testCase.label}後的 Redis 顯示名稱`,
+            showName(expectedName), showName(stored), stored === expectedName),
+        );
+      }
+      return evidence;
     });
   },
   async rate_limit() {
@@ -193,16 +233,37 @@ const skills = {
       for (let index = 0; index <= limit; index += 1) {
         attempts.push(await consumeRate(key));
       }
-      return {
-        '前 30 次允許': attempts.slice(0, limit).every((result) => result.allowed),
-        '第 31 次受限': !attempts[limit].allowed,
-        '計數器具有 60 秒有效期限': attempts.every(({ ttl }) => ttl > 0 && ttl <= windowSeconds),
-      };
+      const allowed = attempts.slice(0, limit).filter((result) => result.allowed).length;
+      const ttls = attempts.map(({ ttl }) => ttl);
+      return [
+        observation('前 30 次允許', '30 / 30 次允許', `${allowed} / 30 次允許`),
+        observation('第 31 次受限', '拒絕', attempts[limit].allowed ? '允許' : '拒絕'),
+        observation('計數器具有 60 秒有效期限', '每筆 TTL 大於 0 且不超過 60 秒',
+          `實測 TTL 範圍 ${Math.min(...ttls)}–${Math.max(...ttls)} 秒`,
+          ttls.every((ttl) => ttl > 0 && ttl <= windowSeconds)),
+      ];
     } finally {
       await redis.del(key);
     }
   },
 };
+
+async function runSkill(name) {
+  const startedAt = new Date().toISOString();
+  const timer = performance.now();
+  let result;
+  try {
+    const evidence = await skills[name]();
+    const checks = Object.fromEntries(evidence.map(({ label, passed }) => [label, passed]));
+    result = { status: evidence.every(({ passed }) => passed) ? 'PASS' : 'WARN', checks, evidence };
+  } catch (error) {
+    console.error('Skill check failed:', name, error.message);
+    const reason = error instanceof SkillUnavailable ? error.message : '本機服務或測試所需資源無法使用。';
+    result = { status: 'UNVERIFIED', checks: {}, evidence: [], reason };
+  }
+  return { name, startedAt, finishedAt: new Date().toISOString(),
+    durationMs: Math.round(performance.now() - timer), ...result };
+}
 
 app.post('/api/test/run-skills', async (req, res) => {
   const names = req.body?.skills ?? Object.keys(skills);
@@ -210,15 +271,7 @@ app.post('/api/test/run-skills', async (req, res) => {
       names.some((name) => typeof name !== 'string' || !Object.hasOwn(skills, name))) {
     return res.status(400).json({ error: '請指定有效的 Skill。' });
   }
-  const results = await Promise.all([...new Set(names)].map(async (name) => {
-    try {
-      const checks = await skills[name]();
-      return { name, status: Object.values(checks).every(Boolean) ? 'PASS' : 'WARN', checks };
-    } catch (error) {
-      console.error('Skill check failed:', name, error.message);
-      return { name, status: 'WARN', checks: { '檢查執行失敗': false } };
-    }
-  }));
+  const results = await Promise.all([...new Set(names)].map(runSkill));
   res.json({ results });
 });
 
