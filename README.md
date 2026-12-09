@@ -8,6 +8,22 @@
 
 開啟 [前端防禦驗證沙盒](http://127.0.0.1:8080/)，點選「一鍵執行全部 Skill」。留言表單提供 `secure` 的 HTML 實體編碼與 `vulnerable` 的原始來源預覽。兩種輸出皆以文字顯示。模擬登入接受測試名稱，CSRF Token 由網頁保存在當前頁面記憶體。Audit 會記錄有效格式的留言請求，包括受限請求，請使用測試資料。
 
+## 使用 macOS 本機 Redis 啟動
+
+使用 Homebrew 安裝 Redis 後，在第一個終端機以前景程序啟動 Redis。
+
+```sh
+redis-server --bind 127.0.0.1 --port 6379
+```
+
+在第二個終端機回到專案根目錄。此模式需要 Node.js 22 以上與 npm，並使用 `npm ci` 安裝鎖定版本的相依套件。
+
+```sh
+./start.sh --local
+```
+
+看到 `Listening at http://127.0.0.1:8080` 就能開啟網頁。兩個程序都可用各自終端機的 Ctrl+C 停止。此模式下，AI 診斷讀取啟動 Node 時已匯出的環境變數。
+
 ## Playwright
 
 ```sh
