@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>前端防禦驗證沙盒</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <p>127.0.0.1:8080</p>
+    <h1>前端防禦驗證沙盒</h1>
+  </header>
+  <main>
+    <section aria-labelledby="skills-title">
+      <h2 id="skills-title">Skill 執行器</h2>
+      <div class="actions">
+        <button id="run-all" class="primary">一鍵執行全部 Skill</button>
+        <button id="collapse">收合全部說明</button>
+        <button id="expand">展開全部說明</button>
+        <button id="diagnose" disabled>AI 診斷目前結果</button>
+      </div>
+      <p id="runner-status" role="status"></p>
+      <div id="skill-list" class="grid"></div>
+      <p id="analysis" role="status" hidden></p>
+    </section>
+    <section aria-labelledby="manual-title">
+      <h2 id="manual-title">手動測試</h2>
+      <div class="grid">
+        <form id="comment">
+          <h3>留言輸出</h3>
+          <label>模式
+            <select name="mode">
+              <option value="secure">secure · HTML 實體編碼</option>
+              <option value="vulnerable">vulnerable · 原始來源預覽</option>
+            </select>
+          </label>
+          <label>留言 <textarea name="text" required maxlength="1000">&lt;b&gt;Sandbox&lt;/b&gt;</textarea></label>
+          <button>送出留言</button>
+          <pre id="comment-output" role="status"></pre>
+        </form>
+        <div>
+          <form id="login">
+            <h3>模擬工作階段</h3>
+            <label>測試名稱 <input name="username" required maxlength="80" value="local-tester"></label>
+            <button>建立工作階段</button>
+            <p id="login-output" role="status"></p>
+          </form>
+          <form id="profile">
+            <h3>更新個人資料</h3>
+            <label>顯示名稱 <input name="displayName" required maxlength="80" value="Local tester"></label>
+            <label>CSRF Token
+              <select name="token">
+                <option value="valid">本頁登入取得的 Token</option>
+                <option value="missing">省略 Token</option>
+                <option value="wrong">錯誤 Token</option>
+              </select>
+            </label>
+            <button>送出更新</button>
+            <p id="profile-output" role="status"></p>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section aria-labelledby="redis-title">
+      <h2 id="redis-title">Redis 狀態與 audit:inputs</h2>
+      <div class="actions"><button id="reset">重置速率計數器</button><button id="refresh">重新整理</button></div>
+      <p id="redis-status">正在讀取 Redis…</p>
+      <p id="reset-status" role="status"></p>
+      <div class="scroll">
+        <table>
+          <caption>最近 200 筆留言請求</caption>
+          <thead><tr><th scope="col">時間</th><th scope="col">模式</th><th scope="col">HTTP</th><th scope="col">留言</th></tr></thead>
+          <tbody id="audit-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
